@@ -22,6 +22,19 @@ const PLAN_DAYS = 3
 const MEAL_ORDER = ['lunch', 'dinner']
 const WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土']
 const JP_HOLIDAY_CALENDAR_ID = 'ja.japanese#holiday@group.v.calendar.google.com'
+// このカレンダーには祝日でない記念日（クリスマス・大晦日・節分など）も入っている。
+// 説明欄の文言では見分けられなかったため、祝日法の「国民の祝日」と休日の名前に一致するものだけを祝日とする。
+// 臨時の祝日（即位礼正殿の儀など）ができたときはここに足す。
+const JP_NATIONAL_HOLIDAY_NAMES = [
+  '元日', '成人の日', '建国記念の日', '天皇誕生日', '春分の日', '昭和の日', '憲法記念日', 'みどりの日',
+  'こどもの日', '海の日', '山の日', '敬老の日', '秋分の日', 'スポーツの日', '体育の日', '文化の日', '勤労感謝の日',
+  '振替休日', '国民の休日', '休日',
+]
+
+function isNationalHolidayTitle_(title) {
+  const t = String(title || '').replace(/[\s　]/g, '')
+  return JP_NATIONAL_HOLIDAY_NAMES.some(name => t.indexOf(name) !== -1)
+}
 
 const SETTINGS_DEFAULTS = {
   household_size: 2,
@@ -80,7 +93,7 @@ function isValidYmd_(ymd) {
 // startYmd から days 日分の祝日を { 'yyyy-MM-dd': true } で返す。
 // カレンダーが取れないときは空（＝祝日なし扱い）にして、プラン作成自体は止めない。
 function getJapaneseHolidays_(startYmd, days) {
-  const cacheKey = 'jp_holidays_v2_' + startYmd + '_' + days
+  const cacheKey = 'jp_holidays_v3_' + startYmd + '_' + days
   const cache = CacheService.getScriptCache()
   const cached = cache.get(cacheKey)
   if (cached) return JSON.parse(cached)
@@ -96,11 +109,13 @@ function getJapaneseHolidays_(startYmd, days) {
   const start = new Date(p[0], p[1] - 1, p[2])
   const end = new Date(p[0], p[1] - 1, p[2] + days)
   cal.getEvents(start, end).forEach(ev => {
-    // このカレンダーには祝日でない記念日（クリスマス・節分など）も入っており、説明が「祭日以外の記念日」になっている。
-    // 会社が休みになるのは祝日だけなので、記念日は除外する。
-    if (String(ev.getDescription() || '').indexOf('祭日以外') !== -1) return
     const s = ev.isAllDayEvent() ? ev.getAllDayStartDate() : ev.getStartTime()
-    set[Utilities.formatDate(s, PLAN_TZ, 'yyyy-MM-dd')] = ev.getTitle() || true
+    const ymd = Utilities.formatDate(s, PLAN_TZ, 'yyyy-MM-dd')
+    if (!isNationalHolidayTitle_(ev.getTitle())) {
+      console.log('祝日ではないので除外: ' + ymd + ' ' + ev.getTitle())
+      return
+    }
+    set[ymd] = ev.getTitle() || true
   })
   cache.put(cacheKey, JSON.stringify(set), 21600)
   return set
