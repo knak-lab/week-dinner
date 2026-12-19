@@ -157,7 +157,7 @@ function CandidateForm({ mode, initialValues, onSave, onCancel }) {
       <div className="candidate-review-form__actions">
         <button type="button" className="candidate-review-form__cancel" onClick={onCancel}>キャンセル</button>
         <button type="submit" className="manual-form__submit" disabled={saving}>
-          {saving ? '保存中…' : mode === 'edit' ? '変更を保存' : '候補として保存'}
+          {saving ? '保存中…' : mode === 'edit' ? '変更を保存' : 'マイメニューブックに保存'}
         </button>
       </div>
     </form>
@@ -169,13 +169,20 @@ function CandidateListSection({ title, items, onEdit, onRemove }) {
     <details className="candidate-group">
       <summary>{title}（{items.length}）</summary>
       {items.length === 0 ? (
-        <p className="empty-msg">該当する候補がありません。</p>
+        <p className="empty-msg">該当する料理がありません。</p>
       ) : (
         <ul className="candidate-list">
           {items.map((f) => (
             <li key={f.fav_id} className="candidate-list__item">
               {f.image_url && <img src={f.image_url} alt="" className="candidate-list__thumb" />}
-              <div className="favorite-list__main">{f.main}</div>
+              <div className="favorite-list__main">
+                {f.main}
+                {f.source_url && (
+                  <a href={f.source_url} target="_blank" rel="noopener noreferrer" className="candidate-list__source">
+                    出典 ↗
+                  </a>
+                )}
+              </div>
               <button className="candidate-list__edit" onClick={() => onEdit(f)}>編集</button>
               <button className="candidate-list__remove" onClick={() => onRemove(f.fav_id)} aria-label="削除">×</button>
             </li>
@@ -285,7 +292,7 @@ export default function CandidatesView({ favorites, onExtract, onExtractText, on
   return (
     <div className="candidates-view">
       <section className="upload-section">
-        <h3 className="section-title">候補を追加</h3>
+        <h3 className="section-title">マイメニューブックに追加</h3>
 
         {!editing && !extracted && (
           <div className="input-mode-tabs">
@@ -361,7 +368,7 @@ export default function CandidatesView({ favorites, onExtract, onExtractText, on
       </section>
 
       <section className="candidates-section">
-        <h3 className="section-title">登録済みの候補</h3>
+        <h3 className="section-title">マイメニューブック</h3>
         <input
           type="search"
           className="candidate-search"
@@ -379,7 +386,7 @@ export default function CandidatesView({ favorites, onExtract, onExtractText, on
         <div className="recipe-modal-backdrop" onClick={() => setEditing(null)}>
           <div className="recipe-modal" onClick={(e) => e.stopPropagation()}>
             <div className="recipe-modal__header">
-              <h3 className="recipe-modal__title">候補を編集</h3>
+              <h3 className="recipe-modal__title">マイメニューを編集</h3>
               <button className="recipe-modal__close" onClick={() => setEditing(null)} aria-label="閉じる">×</button>
             </div>
             <CandidateForm

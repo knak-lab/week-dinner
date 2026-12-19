@@ -1,115 +1,110 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { gasApi, isGasReady } from './utils/gasApi'
 import { readCache, writeCache } from './utils/localCache'
-import { currentWeekId, shiftWeekId } from './utils/weekUtils'
-import WeekPlanView from './components/WeekPlanView'
-import ShoppingListView from './components/ShoppingListView'
+import PlanView from './components/PlanView'
+import PlanWizard from './components/PlanWizard'
+import ShoppingListView, { SHOPPING_GROUP_LABEL } from './components/ShoppingListView'
 import SettingsView from './components/SettingsView'
 import CandidatesView from './components/CandidatesView'
 import LoadingOverlay from './components/LoadingOverlay'
 
 const REVEAL_DURATION_MS = 2500
 
-const EMPTY_WEEK = { weekPlan: [], ingredients: [], styleTags: [], preferences: [], favorites: [], cheatDay: '' }
+// 週単位の献立（WeekPlanView / getWeek / generateWeek）は画面から外した。GAS の関数とシートは残してある。
 
-const weekCacheKey     = (id) => `week:${id}`
-const shoppingCacheKey = (id) => `shopping:${id}`
-const STOCK_CACHE_KEY  = 'stock'
+const DEFAULT_SETTINGS = {
+  household_size: 2, bento_count: 1, bento_skip_newyear: true,
+  default_lat: 35.6812, default_lon: 139.7671, default_place_label: '東京駅周辺',
+}
+
+const EMPTY_DATA = {
+  plan: null, meals: [], dishes: [],
+  favorites: [], preferences: [], styleTags: [], stock: [], settings: DEFAULT_SETTINGS, stores: [],
+}
+
+const CURRENT_CACHE_KEY = 'plan:current'
+const shoppingCacheKey = (planId) => `planShopping:${planId}`
+const EMPTY_SHOPPING = { categories: [], home_items: [] }
 
 // GASのレスポンスからアプリが使うフィールドだけを取り出す（ok等のメタをキャッシュに残さない）
-function pickWeek(res) {
+function pickCurrent(res) {
   return {
-    weekPlan:    res.weekPlan    || [],
-    ingredients: res.ingredients || [],
-    styleTags:   res.styleTags   || [],
+    plan:        res.plan || null,
+    meals:       res.meals || [],
+    dishes:      res.dishes || [],
+    favorites:   res.favorites || [],
     preferences: res.preferences || [],
-    favorites:   res.favorites   || [],
-    cheatDay:    res.cheatDay    || '',
+    styleTags:   res.styleTags || [],
+    stock:       res.stock || [],
+    settings:    { ...DEFAULT_SETTINGS, ...(res.settings || {}) },
+    stores:      res.stores || [],
   }
 }
 
 const TABS = [
   { id: 'plan', label: '献立' },
-  { id: 'shopping', label: '買い物・食材' },
-  { id: 'candidates', label: '候補' },
+  { id: 'shopping', label: '買い物' },
+  { id: 'candidates', label: 'マイメニュー' },
   { id: 'settings', label: '設定' },
 ]
 
 export default function App() {
-  const [weekId, setWeekId] = useState(currentWeekId)
   const [tab, setTab] = useState('plan')
   // 初回描画は前回のキャッシュから。ネットワークを待たずに画面が出る。
-  const [weekData, setWeekData] = useState(() => readCache(weekCacheKey(currentWeekId())) || EMPTY_WEEK)
-  const [shoppingGroups, setShoppingGroups] = useState([])
+  const [data, setData] = useState(() => ({ ...EMPTY_DATA, ...(readCache(CURRENT_CACHE_KEY) || {}) }))
+  const [shopping, setShopping] = useState(EMPTY_SHOPPING)
   const [checkedShoppingItems, setCheckedShoppingItems] = useState(new Set())
-  const [stock, setStock] = useState(() => readCache(STOCK_CACHE_KEY) || [])
-  const [weekLoading, setWeekLoading] = useState(false)
+  const [loadedShoppingPlanId, setLoadedShoppingPlanId] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [shoppingLoading, setShoppingLoading] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [showReveal, setShowReveal] = useState(false)
-  const [shoppingLoading, setShoppingLoading] = useState(false)
-  const [loadedShoppingWeekId, setLoadedShoppingWeekId] = useState(null)
-  const [stockLoading, setStockLoading] = useState(false)
+  const [wizardOpen, setWizardOpen] = useState(false)
   const [error, setError] = useState('')
 
-  // 週を切り替えたとき、前の週のレスポンスが後から届いて上書きするのを防ぐ
-  const activeWeekIdRef = useRef(weekId)
+  const planId = data.plan ? data.plan.plan_id : null
+  const planIdRef = useRef(planId)
+  planIdRef.current = planId
 
-  const loadStock = useCallback(async () => {
-    setStockLoading(true)
-    try {
-      const res = await gasApi.getStockIngredients()
-      const ingredients = res.ingredients || []
-      setStock(ingredients)
-      writeCache(STOCK_CACHE_KEY, ingredients)
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setStockLoading(false)
-    }
+  // 楽観更新もレスポンス反映も、キャッシュへ書き戻して次回起動時に最新が出るようにする
+  const updateData = useCallback((updater) => {
+    setData((prev) => {
+      const next = updater(prev)
+      writeCache(CURRENT_CACHE_KEY, next)
+      return next
+    })
   }, [])
 
-  const loadWeek = useCallback(async (id) => {
-    activeWeekIdRef.current = id
-    // キャッシュがあれば先に描画してしまい、通信は裏で走らせる
-    setWeekData(readCache(weekCacheKey(id)) || EMPTY_WEEK)
-    setWeekLoading(true)
+  const loadCurrent = useCallback(async () => {
+    setLoading(true)
     setError('')
     try {
-      const res = await gasApi.getWeek(id)
-      if (activeWeekIdRef.current !== id) return
-      const next = pickWeek(res)
-      setWeekData(next)
-      writeCache(weekCacheKey(id), next)
-      if (Array.isArray(res.stock)) {
-        // 新しいGASは手持ち食材も同梱で返すため、起動時のリクエストは1本で済む
-        setStock(res.stock)
-        writeCache(STOCK_CACHE_KEY, res.stock)
-      } else {
-        // GASが未デプロイ（旧版）のときのフォールバック
-        loadStock()
-      }
+      const res = await gasApi.getCurrentPlan()
+      updateData(() => pickCurrent(res))
     } catch (e) {
       setError(e.message)
     } finally {
-      if (activeWeekIdRef.current === id) setWeekLoading(false)
+      setLoading(false)
     }
-  }, [loadStock])
+  }, [updateData])
 
   const loadShoppingList = useCallback(async (id) => {
+    if (!id) return
     const cached = readCache(shoppingCacheKey(id))
     if (cached) {
-      setShoppingGroups(cached.groups || [])
+      setShopping({ categories: cached.categories || [], home_items: cached.home_items || [] })
       setCheckedShoppingItems(new Set(cached.checked || []))
     }
     setShoppingLoading(true)
     try {
-      const res = await gasApi.getShoppingList(id)
-      const groups = res.groups || []
+      const res = await gasApi.getPlanShoppingList(id)
+      if (planIdRef.current !== id) return
+      const next = { categories: res.categories || [], home_items: res.home_items || [] }
       const checked = res.checked || []
-      setShoppingGroups(groups)
+      setShopping(next)
       setCheckedShoppingItems(new Set(checked))
-      setLoadedShoppingWeekId(id)
-      writeCache(shoppingCacheKey(id), { groups, checked })
+      setLoadedShoppingPlanId(id)
+      writeCache(shoppingCacheKey(id), { ...next, checked })
     } catch (e) {
       setError(e.message)
     } finally {
@@ -119,38 +114,27 @@ export default function App() {
 
   useEffect(() => {
     if (!isGasReady()) return
-    loadWeek(weekId)
-  }, [weekId, loadWeek])
+    loadCurrent()
+  }, [loadCurrent])
 
   useEffect(() => {
-    if (!isGasReady() || tab !== 'shopping') return
-    if (loadedShoppingWeekId === weekId) return
-    loadShoppingList(weekId)
-  }, [tab, weekId, loadedShoppingWeekId, loadShoppingList])
+    if (!isGasReady() || tab !== 'shopping' || !planId) return
+    if (loadedShoppingPlanId === planId) return
+    loadShoppingList(planId)
+  }, [tab, planId, loadedShoppingPlanId, loadShoppingList])
 
-  // 楽観更新もレスポンス反映も、キャッシュへ書き戻して次回起動時に最新が出るようにする
-  const setAndCacheWeek = (res) => {
-    const next = pickWeek(res)
-    setWeekData(next)
-    writeCache(weekCacheKey(weekId), next)
-    return next
-  }
+  // ── 3日間プラン ──
 
-  const updateAndCacheWeek = (updater) => {
-    setWeekData((prev) => {
-      const next = updater(prev)
-      writeCache(weekCacheKey(weekId), next)
-      return next
-    })
-  }
-
-  const handleGenerate = async () => {
+  const handleGeneratePlan = async (params) => {
+    setWizardOpen(false)
     setGenerating(true)
     setError('')
     try {
-      const res = await gasApi.generateWeek(weekId)
-      setAndCacheWeek(res)
-      setLoadedShoppingWeekId(null)
+      const res = await gasApi.generatePlan(params)
+      updateData(() => pickCurrent(res))
+      setShopping(EMPTY_SHOPPING)
+      setCheckedShoppingItems(new Set())
+      setLoadedShoppingPlanId(null)
       setGenerating(false)
       setShowReveal(true)
       setTimeout(() => setShowReveal(false), REVEAL_DURATION_MS)
@@ -160,97 +144,52 @@ export default function App() {
     }
   }
 
-  const handleShiftWeek = (delta) => setWeekId((id) => shiftWeekId(id, delta))
-
-  const handleChooseDish = async (dayLabel, dishId) => {
-    updateAndCacheWeek((prev) => ({
+  const handleToggleInclude = async (dish, include) => {
+    updateData((prev) => ({
       ...prev,
-      weekPlan: prev.weekPlan.map((d) => {
-        if (d.day_label !== dayLabel) return d
-        const target = d.dishes.find((dish) => dish.dish_id === dishId)
-        if (!target) return d
-        const wasChosen = target.chosen === 'true' || target.chosen === true
-        return {
-          ...d,
-          dishes: d.dishes.map((dish) => {
-            if (dish.kind !== target.kind) return dish
-            return { ...dish, chosen: !wasChosen && dish.dish_id === dishId ? 'true' : '' }
-          }),
-        }
-      }),
+      dishes: prev.dishes.map((d) => (d.dish_id === dish.dish_id ? { ...d, include } : d)),
     }))
-    setLoadedShoppingWeekId(null)
+    setLoadedShoppingPlanId(null)
     try {
-      await gasApi.setChosenDish(dishId)
+      await gasApi.setDishInclude(dish.dish_id, include)
     } catch (e) {
       setError(e.message)
     }
   }
 
-  const handleSetPreference = async (dish, dayLabel, preference) => {
-    const dishIngredients = weekData.ingredients
-      .filter((ing) => ing.dish_id === dish.dish_id)
-      .map((ing) => ({ name: ing.ingredient_name, amount: ing.amount }))
+  const handleSaveToMyBook = async (dish) => {
+    try {
+      const res = await gasApi.saveDishToMyBook(dish.dish_id)
+      updateData((prev) => ({
+        ...prev,
+        favorites: res.favorites || prev.favorites,
+        dishes: prev.dishes.map((d) => (d.dish_id === dish.dish_id ? { ...d, fav_id: res.fav_id } : d)),
+      }))
+    } catch (e) {
+      setError(e.message)
+    }
+  }
 
-    updateAndCacheWeek((prev) => ({
+  const handleSetPreference = async (dish, preference) => {
+    const ingredients = (dish.ingredients || []).map((ing) => ({ name: ing.name, amount: ing.amount }))
+    updateData((prev) => ({
       ...prev,
-      preferences: [...prev.preferences, { dish_name: dish.name, preference, week_id: weekId, day_label: dayLabel, dish_id: dish.dish_id }],
+      preferences: [...prev.preferences.filter((p) => p.dish_name !== dish.name), { dish_name: dish.name, preference }],
     }))
     try {
-      const res = await gasApi.setPreference(dish.name, preference, weekId, dayLabel, dish.dish_id, dish.kind, dish.recipe, dishIngredients)
-      updateAndCacheWeek((prev) => ({ ...prev, favorites: res.favorites }))
+      // 既存の setPreference をそのまま使う（week_id に plan_id、day_label に「日付 昼夜」を入れる）
+      const res = await gasApi.setPreference(
+        dish.name, preference, planId, `${dish.date} ${dish.meal}`, dish.dish_id, dish.kind, dish.recipe, ingredients,
+      )
+      updateData((prev) => ({ ...prev, favorites: res.favorites || prev.favorites }))
     } catch (e) {
       setError(e.message)
     }
   }
 
-  const handleAddDish = async (dayLabel, kind, payload) => {
-    try {
-      const res = await gasApi.addDish(weekId, dayLabel, kind, payload.name, payload.recipe, payload.ingredients)
-      setAndCacheWeek(res)
-      setLoadedShoppingWeekId(null)
-    } catch (e) {
-      setError(e.message)
-    }
-  }
+  // ── 買い物リスト・手持ちの食材 ──
 
-  const handleAddDishFromFavorite = async (dayLabel, kind, favId) => {
-    try {
-      const res = await gasApi.addDishFromFavorite(weekId, dayLabel, favId, kind)
-      setAndCacheWeek(res)
-      setLoadedShoppingWeekId(null)
-    } catch (e) {
-      setError(e.message)
-    }
-  }
-
-  const handleMoveDish = async (dishId, targetDayLabel) => {
-    try {
-      const res = await gasApi.moveDish(dishId, targetDayLabel)
-      setAndCacheWeek(res)
-      setLoadedShoppingWeekId(null)
-    } catch (e) {
-      setError(e.message)
-    }
-  }
-
-  const handleAddTag = async (label) => {
-    try {
-      await gasApi.addTag(label)
-      loadWeek(weekId)
-    } catch (e) {
-      setError(e.message)
-    }
-  }
-
-  const handleRemoveTag = async (tagId) => {
-    try {
-      await gasApi.removeTag(tagId)
-      loadWeek(weekId)
-    } catch (e) {
-      setError(e.message)
-    }
-  }
+  const setStock = (ingredients) => updateData((prev) => ({ ...prev, stock: ingredients }))
 
   const handleAddStock = async (name, quantity) => {
     try {
@@ -270,8 +209,9 @@ export default function App() {
     }
   }
 
-  const handleCheckShoppingItem = (groupLabel, item) => {
-    const key = `${groupLabel}__${item.ingredient_name}`
+  const handleCheckShoppingItem = (item) => {
+    if (!planId) return
+    const key = `${SHOPPING_GROUP_LABEL}__${item.ingredient_name}`
     const wasChecked = checkedShoppingItems.has(key)
     if (wasChecked) {
       setCheckedShoppingItems((prev) => {
@@ -280,16 +220,16 @@ export default function App() {
         return next
       })
       handleSubtractStock(item.ingredient_name, item.amount)
-      gasApi.uncheckShoppingItem(weekId, groupLabel, item.ingredient_name).catch((e) => setError(e.message))
+      gasApi.uncheckShoppingItem(planId, SHOPPING_GROUP_LABEL, item.ingredient_name).catch((e) => setError(e.message))
     } else {
       setCheckedShoppingItems((prev) => new Set(prev).add(key))
       handleAddStock(item.ingredient_name, item.amount)
-      gasApi.checkShoppingItem(weekId, groupLabel, item.ingredient_name).catch((e) => setError(e.message))
+      gasApi.checkShoppingItem(planId, SHOPPING_GROUP_LABEL, item.ingredient_name).catch((e) => setError(e.message))
     }
   }
 
   const handleStockQuantityChange = (id, quantity) => {
-    setStock((prev) => prev.map((i) => i.id === id ? { ...i, quantity } : i))
+    updateData((prev) => ({ ...prev, stock: prev.stock.map((i) => (i.id === id ? { ...i, quantity } : i)) }))
   }
 
   const handleStockQuantityCommit = async (id, quantity) => {
@@ -301,7 +241,7 @@ export default function App() {
   }
 
   const handleRemoveStock = async (id) => {
-    setStock((prev) => prev.filter((i) => i.id !== id))
+    updateData((prev) => ({ ...prev, stock: prev.stock.filter((i) => i.id !== id) }))
     try {
       await gasApi.removeStockIngredient(id)
     } catch (e) {
@@ -309,14 +249,50 @@ export default function App() {
     }
   }
 
-  const handleSetCheatDay = async (cheatDay) => {
-    updateAndCacheWeek((prev) => ({ ...prev, cheatDay }))
+  // ── 設定 ──
+
+  const handleUpdateSettings = async (values) => {
+    updateData((prev) => ({ ...prev, settings: { ...prev.settings, ...values } }))
     try {
-      await gasApi.setCheatDay(cheatDay)
+      const res = await gasApi.updateSettings(values)
+      if (res.settings) updateData((prev) => ({ ...prev, settings: { ...DEFAULT_SETTINGS, ...res.settings } }))
     } catch (e) {
       setError(e.message)
     }
   }
+
+  const runStoreAction = async (fn) => {
+    try {
+      const res = await fn()
+      updateData((prev) => ({ ...prev, stores: res.stores || prev.stores }))
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  const handleAddStore = (store) => runStoreAction(() => gasApi.addStore(store))
+  const handleUpdateStore = (storeId, store) => runStoreAction(() => gasApi.updateStore(storeId, store))
+  const handleRemoveStore = (storeId) => runStoreAction(() => gasApi.removeStore(storeId))
+
+  const handleAddTag = async (label) => {
+    try {
+      await gasApi.addTag(label)
+      loadCurrent()
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  const handleRemoveTag = async (tagId) => {
+    try {
+      await gasApi.removeTag(tagId)
+      loadCurrent()
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  // ── マイメニューブック ──
 
   const handleExtractDishFromImage = async (images) => {
     try {
@@ -336,41 +312,31 @@ export default function App() {
     }
   }
 
-  const handleAddCandidate = async (main, recipe, ingredients, category, thumbnail) => {
+  const runFavoriteAction = async (fn, rethrow = true) => {
     try {
-      const res = await gasApi.addCandidate(main, recipe, ingredients, category, thumbnail)
-      updateAndCacheWeek((prev) => ({ ...prev, favorites: res.favorites }))
+      const res = await fn()
+      updateData((prev) => ({ ...prev, favorites: res.favorites || prev.favorites }))
     } catch (e) {
       setError(e.message)
-      throw e
+      if (rethrow) throw e
     }
   }
 
-  const handleUpdateCandidate = async (favId, main, recipe, ingredients, category, thumbnail, removeImage) => {
-    try {
-      const res = await gasApi.updateCandidate(favId, main, recipe, ingredients, category, thumbnail, removeImage)
-      updateAndCacheWeek((prev) => ({ ...prev, favorites: res.favorites }))
-    } catch (e) {
-      setError(e.message)
-      throw e
-    }
-  }
+  const handleAddCandidate = (main, recipe, ingredients, category, thumbnail) =>
+    runFavoriteAction(() => gasApi.addCandidate(main, recipe, ingredients, category, thumbnail))
 
-  const handleRemoveCandidate = async (favId) => {
-    try {
-      const res = await gasApi.removeCandidate(favId)
-      updateAndCacheWeek((prev) => ({ ...prev, favorites: res.favorites }))
-    } catch (e) {
-      setError(e.message)
-    }
-  }
+  const handleUpdateCandidate = (favId, main, recipe, ingredients, category, thumbnail, removeImage) =>
+    runFavoriteAction(() => gasApi.updateCandidate(favId, main, recipe, ingredients, category, thumbnail, removeImage))
 
-  // キャッシュ済みの献立が既に出ているときは全画面オーバーレイで隠さず、控えめな「更新中」表示にする
-  const hasWeekContent = weekData.weekPlan.length > 0
-  const blockingWeekLoad = weekLoading && !hasWeekContent
-  const refreshing = (weekLoading && hasWeekContent) || (shoppingLoading && shoppingGroups.length > 0)
+  const handleRemoveCandidate = (favId) => runFavoriteAction(() => gasApi.removeCandidate(favId), false)
 
-  const overlayPhase = showReveal ? 'reveal' : generating ? 'generating' : blockingWeekLoad ? 'loading' : null
+  // キャッシュ済みの内容が既に出ているときは全画面オーバーレイで隠さず、控えめな「更新中」表示にする
+  const hasContent = Boolean(data.plan) || data.favorites.length > 0
+  const blockingLoad = loading && !hasContent
+  const hasShopping = shopping.categories.length > 0 || shopping.home_items.length > 0
+  const refreshing = (loading && hasContent) || (shoppingLoading && hasShopping)
+
+  const overlayPhase = showReveal ? 'reveal' : generating ? 'generating' : blockingLoad ? 'loading' : null
 
   return (
     <div className="app">
@@ -402,41 +368,39 @@ export default function App() {
 
       <main className="app-main">
         {tab === 'plan' && (
-          <WeekPlanView
-            weekId={weekId}
-            weekPlan={weekData.weekPlan}
-            preferences={weekData.preferences}
-            ingredients={weekData.ingredients}
-            favorites={weekData.favorites}
-            loading={blockingWeekLoad || generating}
-            generating={generating}
-            onGenerate={handleGenerate}
-            onShiftWeek={handleShiftWeek}
-            onChooseDish={handleChooseDish}
+          <PlanView
+            plan={data.plan}
+            meals={data.meals}
+            dishes={data.dishes}
+            stores={data.stores}
+            favorites={data.favorites}
+            preferences={data.preferences}
+            loading={blockingLoad || generating}
+            onOpenWizard={() => setWizardOpen(true)}
+            onToggleInclude={handleToggleInclude}
+            onSaveToMyBook={handleSaveToMyBook}
             onSetPreference={handleSetPreference}
-            onAddDish={handleAddDish}
-            onAddDishFromFavorite={handleAddDishFromFavorite}
-            onMoveDish={handleMoveDish}
           />
         )}
         {tab === 'shopping' && (
           <ShoppingListView
-            groups={shoppingGroups}
+            categories={shopping.categories}
+            homeItems={shopping.home_items}
             checkedItems={checkedShoppingItems}
-            loading={shoppingLoading && shoppingGroups.length === 0}
-            stock={stock}
-            stockLoading={stockLoading}
+            loading={shoppingLoading && !hasShopping}
+            stock={data.stock}
+            stockLoading={blockingLoad}
             onCheckItem={handleCheckShoppingItem}
             onAddStock={handleAddStock}
             onQuantityChange={handleStockQuantityChange}
             onQuantityCommit={handleStockQuantityCommit}
             onRemoveStock={handleRemoveStock}
-            onRegenerate={() => loadShoppingList(weekId)}
+            onRegenerate={() => loadShoppingList(planId)}
           />
         )}
         {tab === 'candidates' && (
           <CandidatesView
-            favorites={weekData.favorites}
+            favorites={data.favorites}
             onExtract={handleExtractDishFromImage}
             onExtractText={handleExtractDishFromText}
             onAddCandidate={handleAddCandidate}
@@ -446,14 +410,28 @@ export default function App() {
         )}
         {tab === 'settings' && (
           <SettingsView
-            styleTags={weekData.styleTags}
-            cheatDay={weekData.cheatDay}
+            settings={data.settings}
+            stores={data.stores}
+            styleTags={data.styleTags}
+            onUpdateSettings={handleUpdateSettings}
+            onAddStore={handleAddStore}
+            onUpdateStore={handleUpdateStore}
+            onRemoveStore={handleRemoveStore}
             onAddTag={handleAddTag}
             onRemoveTag={handleRemoveTag}
-            onSetCheatDay={handleSetCheatDay}
           />
         )}
       </main>
+
+      {wizardOpen && (
+        <PlanWizard
+          stores={data.stores}
+          stock={data.stock}
+          settings={data.settings}
+          onClose={() => setWizardOpen(false)}
+          onSubmit={handleGeneratePlan}
+        />
+      )}
     </div>
   )
 }

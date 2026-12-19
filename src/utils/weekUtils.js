@@ -22,3 +22,37 @@ export function shiftWeekId(weekId, weeks) {
 export function currentWeekId() {
   return formatDate(mondayOf(new Date()))
 }
+
+// ── 3日間プラン ──
+
+const WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土']
+
+function parseYmd(ymd) {
+  const [y, m, d] = ymd.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+// 開始日から3日分の 'yyyy-MM-dd'
+export function planDates(startDate, days = 3) {
+  const base = parseYmd(startDate)
+  return Array.from({ length: days }, (_, i) => {
+    const d = new Date(base)
+    d.setDate(d.getDate() + i)
+    return formatDate(d)
+  })
+}
+
+export function todayYmd() {
+  return formatDate(new Date())
+}
+
+// '2026-12-24' → '12/24(木)'
+export function formatMonthDayWeek(ymd) {
+  const d = parseYmd(ymd)
+  return `${d.getMonth() + 1}/${d.getDate()}(${WEEKDAY_JA[d.getDay()]})`
+}
+
+// 14時より前なら昼から、それ以降は夜から
+export function defaultStartMeal(now = new Date()) {
+  return now.getHours() < 14 ? 'lunch' : 'dinner'
+}

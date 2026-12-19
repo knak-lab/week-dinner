@@ -1224,3 +1224,130 @@ select {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+
+/* ─────────────────────────────────────────
+   3日間プラン
+   ───────────────────────────────────────── */
+
+.plan-summary {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.plan-summary__range { margin: 0 0 4px; font-weight: bold; font-size: 1.05rem; }
+.plan-summary__meta { margin: 2px 0; font-size: 0.85rem; color: var(--text-sub); overflow-wrap: anywhere; }
+
+.plan-days { display: flex; flex-direction: column; gap: 16px; }
+.plan-day__header {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px;
+  margin-bottom: 6px;
+}
+.plan-day__date { margin: 0; font-size: 1.05rem; color: var(--accent-dark); }
+.plan-day__weather { font-size: 0.85rem; color: var(--text-sub); }
+
+.meal-card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.meal-card--bento-day { background: #FFF3EC; }
+.meal-card__header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+.meal-card__label {
+  display: inline-block; min-width: 2em; text-align: center;
+  background: var(--accent); color: white; border-radius: 6px; padding: 2px 8px; font-weight: bold; font-size: 0.9rem;
+}
+.meal-card__bento-day { margin: 0; color: var(--accent-dark); }
+.meal-card__note { margin: 0 0 6px; font-size: 0.8rem; color: var(--text-sub); }
+.bento-badge {
+  font-size: 0.8rem; background: #FFF3EC; border: 1px solid var(--accent); color: var(--accent-dark);
+  border-radius: 999px; padding: 2px 8px;
+}
+
+.plan-dish-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.plan-dish { border-top: 1px dashed var(--border); padding-top: 8px; }
+.plan-dish:first-child { border-top: none; padding-top: 0; }
+.plan-dish--off .plan-dish__name { color: var(--text-sub); }
+.plan-dish__row { display: flex; align-items: center; gap: 8px; }
+.plan-dish__kind { flex-shrink: 0; font-size: 0.75rem; color: var(--text-sub); width: 2.5em; }
+.plan-dish__name {
+  flex: 1; min-width: 0; text-align: left; background: none; border: none; padding: 4px 0;
+  font-size: 1rem; font-weight: bold; color: var(--text); cursor: pointer; overflow-wrap: anywhere;
+}
+.plan-dish__include { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; margin: 4px 0 0 3em; }
+.plan-dish__include input { width: 20px; height: 20px; }
+.plan-dish__detail { margin: 6px 0 0 3em; font-size: 0.9rem; }
+.plan-dish__servings { margin: 0 0 4px; font-size: 0.8rem; color: var(--text-sub); }
+.plan-dish__link { display: inline-block; margin-top: 6px; color: var(--accent-dark); overflow-wrap: anywhere; }
+.plan-dish__actions { display: flex; align-items: center; gap: 6px; margin: 6px 0 0 3em; flex-wrap: wrap; }
+.plan-dish__save {
+  border: 1px solid var(--accent); background: white; color: var(--accent-dark);
+  border-radius: 999px; padding: 4px 10px; font-size: 0.8rem; cursor: pointer;
+}
+.plan-dish__save:disabled { opacity: 0.6; }
+.plan-dish__saved { font-size: 0.8rem; color: var(--green); }
+
+.source-chip { flex-shrink: 0; font-size: 0.7rem; border-radius: 999px; padding: 2px 8px; border: 1px solid var(--border); }
+.source-chip--mybook { background: #EAF4E9; color: var(--green); border-color: #C6DEC4; }
+.source-chip--web { background: #E8F0FE; color: #1F4FA8; border-color: #C5D6F5; }
+.source-chip--ai { background: #FFF3EC; color: var(--accent-dark); border-color: #F4CDB8; }
+
+/* ウィザード */
+.wizard { display: flex; flex-direction: column; }
+.wizard__step { display: flex; flex-direction: column; gap: 8px; }
+.wizard__question { margin: 8px 0 4px; font-size: 1.05rem; }
+.wizard__choices { display: flex; flex-direction: column; gap: 8px; }
+.wizard__choices--row { flex-direction: row; }
+.wizard__choices--row .wizard__choice { flex: 1; }
+.wizard__choice {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 14px 16px; min-height: 52px; font-size: 1rem; text-align: left;
+  border: 2px solid var(--border); border-radius: 10px; background: white; color: var(--text); cursor: pointer;
+}
+.wizard__choice--active { border-color: var(--accent); background: #FFF3EC; font-weight: bold; }
+.wizard__choice-sub { font-size: 0.8rem; color: var(--text-sub); font-weight: normal; }
+.wizard__hint { margin: 0; font-size: 0.85rem; color: var(--text-sub); }
+.wizard__textarea {
+  width: 100%; font: inherit; padding: 8px; border: 1px solid var(--border); border-radius: 8px; resize: vertical;
+}
+.wizard__stock { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; }
+.wizard__stock-item { display: flex; align-items: center; gap: 8px; padding: 8px 4px; font-size: 1rem; }
+.wizard__stock-item input { width: 22px; height: 22px; }
+.wizard__weather { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wizard__weather li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.wizard__weather-date { font-weight: bold; min-width: 5.5em; }
+.wizard__nav { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; }
+.wizard__back, .wizard__next {
+  flex: 1; padding: 14px; font-size: 1rem; border-radius: 10px; cursor: pointer;
+}
+.wizard__back { border: 1px solid var(--border); background: white; color: var(--text); }
+.wizard__next { border: none; background: var(--accent); color: white; font-weight: bold; }
+.wizard__next:disabled { opacity: 0.6; }
+
+/* 買い物リスト：家にあるもの */
+.shopping-category--home { margin-top: 12px; opacity: 0.85; }
+.shopping-home-items li { display: flex; justify-content: space-between; padding: 6px 4px; }
+
+/* マイメニュー：出典 */
+.candidate-list__source { margin-left: 8px; font-size: 0.8rem; color: var(--accent-dark); }
+
+/* 設定 */
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.settings-row input[type="checkbox"] { width: 22px; height: 22px; }
+.settings-row__number { width: 5em; padding: 6px; font-size: 1rem; }
+.store-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.store-list__item {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: white;
+}
+.store-list__main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.store-list__name { font-weight: bold; }
+.store-list__link { font-size: 0.8rem; color: var(--accent-dark); }
+.store-list__memo { font-size: 0.8rem; color: var(--text-sub); overflow-wrap: anywhere; }
+.store-list__actions { display: flex; gap: 6px; flex-shrink: 0; }
+.store-form { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.store-form input, .store-form select { padding: 8px; font-size: 1rem; border: 1px solid var(--border); border-radius: 6px; }
+.store-form__actions { display: flex; justify-content: flex-end; gap: 8px; }
