@@ -2,15 +2,16 @@ import { useState, useMemo } from 'react'
 
 const STOCK_CATEGORY_ORDER = ['肉', '野菜', '調味料', 'その他']
 
+export const SHOPPING_GROUP_LABEL = 'all'
+
 export default function ShoppingListView({
-  groups, checkedItems, loading, stock, stockLoading,
+  categories, homeItems, checkedItems, loading, stock, stockLoading,
   onCheckItem, onAddStock, onQuantityChange, onQuantityCommit, onRemoveStock, onRegenerate,
 }) {
   const [newName, setNewName] = useState('')
   const [newQty, setNewQty] = useState('')
-  // 開いている項目のキーだけを持つ（未登録＝デフォルトで閉じている状態）
-  const [openGroups, setOpenGroups] = useState(() => new Set())
-  const [openCategories, setOpenCategories] = useState(() => new Set())
+  // 閉じているカテゴリのキーだけを持つ（3日分なので既定では開いておく）
+  const [closedCategories, setClosedCategories] = useState(() => new Set())
   const [openStockCategories, setOpenStockCategories] = useState(() => new Set())
 
   const toggleInSet = (setter) => (key) => {
@@ -21,8 +22,7 @@ export default function ShoppingListView({
     })
   }
 
-  const toggleGroup = toggleInSet(setOpenGroups)
-  const toggleCategory = toggleInSet(setOpenCategories)
+  const toggleCategory = toggleInSet(setClosedCategories)
   const toggleStockCategory = toggleInSet(setOpenStockCategories)
 
   const submitAdd = (e) => {
@@ -40,75 +40,67 @@ export default function ShoppingListView({
       .filter((g) => g.items.length > 0)
   }, [stock])
 
+  const renderItem = (item) => {
+    const key = `${SHOPPING_GROUP_LABEL}__${item.ingredient_name}`
+    const isChecked = checkedItems.has(key)
+    return (
+      <li key={key} className={isChecked ? 'shopping-item--checked' : ''}>
+        <label className="shopping-item__label">
+          <input type="checkbox" checked={isChecked} onChange={() => onCheckItem(item)} />
+          <span className="shopping-item__name">{item.ingredient_name}</span>
+        </label>
+        <span className="shopping-item__amount">{item.amount}</span>
+      </li>
+    )
+  }
+
+  const isEmpty = categories.length === 0 && homeItems.length === 0
+
   return (
     <div className="shopping-view">
       <section>
         <div className="shopping-list-header">
-          <h3 className="section-title">買い物リスト</h3>
+          <h3 className="section-title">買い物リスト（3日分）</h3>
           <button className="regenerate-btn" onClick={onRegenerate} disabled={loading}>
             買い物リストを再作成
           </button>
         </div>
         {loading ? (
           <p className="empty-msg">読み込み中…</p>
-        ) : groups.length === 0 || groups.every((g) => g.categories.every((c) => c.items.length === 0)) ? (
-          <p className="empty-msg">この週の買い物リストはまだありません。献立を作ると自動生成されます。</p>
+        ) : isEmpty ? (
+          <p className="empty-msg">買い物リストはまだありません。3日間のプランを作ると自動で作られます。</p>
         ) : (
           <div className="shopping-groups">
-            {groups.filter((g) => g.categories.some((c) => c.items.length > 0)).map((g) => {
-              const groupOpen = openGroups.has(g.label)
+            {categories.map((c) => {
+              const catOpen = !closedCategories.has(c.category)
               return (
-                <div key={g.label} className="shopping-group">
+                <div key={c.category} className="shopping-category">
                   <button
                     type="button"
-                    className="shopping-group__header"
-                    onClick={() => toggleGroup(g.label)}
-                    aria-expanded={groupOpen}
+                    className="shopping-category__header"
+                    onClick={() => toggleCategory(c.category)}
+                    aria-expanded={catOpen}
                   >
-                    <span className={`shopping-caret ${groupOpen ? 'shopping-caret--open' : ''}`}>▸</span>
-                    <h4 className="shopping-group__label">{g.label}</h4>
+                    <span className={`shopping-caret ${catOpen ? 'shopping-caret--open' : ''}`}>▸</span>
+                    <h5 className="shopping-category__label">{c.category}</h5>
                   </button>
-                  {groupOpen && g.categories.map((c) => {
-                    const catKey = `${g.label}__${c.category}`
-                    const catOpen = openCategories.has(catKey)
-                    return (
-                      <div key={c.category} className="shopping-category">
-                        <button
-                          type="button"
-                          className="shopping-category__header"
-                          onClick={() => toggleCategory(catKey)}
-                          aria-expanded={catOpen}
-                        >
-                          <span className={`shopping-caret ${catOpen ? 'shopping-caret--open' : ''}`}>▸</span>
-                          <h5 className="shopping-category__label">{c.category}</h5>
-                        </button>
-                        {catOpen && (
-                          <ul className="shopping-group__items">
-                            {c.items.map((item) => {
-                              const key = `${g.label}__${item.ingredient_name}`
-                              const isChecked = checkedItems.has(key)
-                              return (
-                                <li key={key} className={isChecked ? 'shopping-item--checked' : ''}>
-                                  <label className="shopping-item__label">
-                                    <input
-                                      type="checkbox"
-                                      checked={isChecked}
-                                      onChange={() => onCheckItem(g.label, item)}
-                                    />
-                                    <span className="shopping-item__name">{item.ingredient_name}</span>
-                                  </label>
-                                  <span className="shopping-item__amount">{item.amount}</span>
-                                </li>
-                              )
-                            })}
-                          </ul>
-                        )}
-                      </div>
-                    )
-                  })}
+                  {catOpen && <ul className="shopping-group__items">{c.items.map(renderItem)}</ul>}
                 </div>
               )
             })}
+            {homeItems.length > 0 && (
+              <div className="shopping-category shopping-category--home">
+                <h5 className="shopping-category__label">🏠 家にあるもの（使いたい食材）</h5>
+                <ul className="shopping-group__items shopping-home-items">
+                  {homeItems.map((item) => (
+                    <li key={item.ingredient_name}>
+                      <span className="shopping-item__name">{item.ingredient_name}</span>
+                      <span className="shopping-item__amount">{item.amount}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
       </section>

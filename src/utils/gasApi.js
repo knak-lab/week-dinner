@@ -117,4 +117,18 @@ export const gasApi = {
       remove_image: Boolean(removeImage),
     }),
   removeCandidate: (favId) => post({ action: 'removeCandidate', fav_id: favId }),
+
+  // ── 3日間プラン ──
+  getCurrentPlan:      () => get('getCurrentPlan'),
+  getPlanShoppingList: (planId) => get('getPlanShoppingList', { plan_id: planId }),
+  getWeather:          (lat, lon, startDate) => get('getWeather', { lat, lon, start_date: startDate }),
+  generatePlan: ({ startMeal, storeId, dealsMemo, useItems, lat, lon }) =>
+    post({ action: 'generatePlan', start_meal: startMeal, store_id: storeId, deals_memo: dealsMemo, use_items: useItems, lat, lon }),
+  setDishInclude:   (dishId, include) => post({ action: 'setDishInclude', dish_id: dishId, include }),
+  saveDishToMyBook: (dishId) => post({ action: 'saveDishToMyBook', dish_id: dishId }),
+  addStore:    ({ name, type, flyerUrl, memo }) => post({ action: 'addStore', name, type, flyer_url: flyerUrl, memo }),
+  updateStore: (storeId, { name, type, flyerUrl, memo }) =>
+    post({ action: 'updateStore', store_id: storeId, name, type, flyer_url: flyerUrl, memo }),
+  removeStore:    (storeId) => post({ action: 'removeStore', store_id: storeId }),
+  updateSettings: (values) => post({ action: 'updateSettings', values }),
 }

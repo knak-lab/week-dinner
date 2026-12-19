@@ -26,7 +26,8 @@ const STOCK_HDR    = ['id', 'name', 'quantity', 'updated_at']
 const CHECKED_SHEET = 'CheckedShoppingItems'
 const CHECKED_HDR   = ['week_id', 'group_label', 'ingredient_name', 'checked_at']
 const FAV_SHEET    = 'FavoriteDishes'
-const FAV_HDR      = ['fav_id', 'main', 'side', 'recipe', 'ingredients_json', 'created_at', 'image_url', 'category']
+// source_url は3日間プランで追加（Webレシピの出典）。既存の列の後ろに足すだけで、既存の行は書き換えない
+const FAV_HDR      = ['fav_id', 'main', 'side', 'recipe', 'ingredients_json', 'created_at', 'image_url', 'category', 'source_url']
 
 const DAY_LABELS = ['月', '火', '水', '木', '金', '土', '日']
 const SHOPPING_GROUPS = [['月', '火', '水'], ['木', '金', '土'], ['日']]
@@ -76,7 +77,7 @@ function categorizeIngredient_(name) {
 //  ルーティング
 // ─────────────────────────────────────────
 
-const MIGRATION_CACHE_KEY = 'migrations_done_v1'
+const MIGRATION_CACHE_KEY = 'migrations_done_v2'
 const MIGRATION_CACHE_TTL_SEC = 21600 // 6時間
 
 // スキーマ移行は本来一度きりの処理だが、毎リクエストで画像URL列を全行読み直していたため
@@ -86,6 +87,8 @@ function ensureMigrations_() {
   if (cache.get(MIGRATION_CACHE_KEY)) return
   ensureDishSchemaMigrated_()
   ensureDriveUrlsMigrated_()
+  // FavoriteDishes に source_url 列が無ければ末尾に足す（既存の行・列には触れない）
+  if (getSpreadsheet_().getSheetByName(FAV_SHEET)) openOrCreateSheet_(FAV_SHEET, FAV_HDR)
   cache.put(MIGRATION_CACHE_KEY, '1', MIGRATION_CACHE_TTL_SEC)
 }
 
@@ -103,6 +106,11 @@ function doGet(e) {
       case 'getWeek':              return ok(getWeek(e.parameter.week_id || ''))
       case 'getShoppingList':      return ok(getShoppingList(e.parameter.week_id || ''))
       case 'getStockIngredients':  return ok({ ingredients: getStockIngredients() })
+      case 'getCurrentPlan':       return ok(getCurrentPlan())
+      case 'getPlanShoppingList':  return ok(getPlanShoppingList(e.parameter.plan_id || ''))
+      case 'getStores':            return ok({ stores: getStores() })
+      case 'getSettings':          return ok({ settings: getSettings_() })
+      case 'getWeather':           return ok({ daily: getWeather(e.parameter.lat, e.parameter.lon, e.parameter.start_date) })
       default:                     return err('Unknown action: ' + action)
     }
   } catch (ex) {
@@ -137,6 +145,13 @@ function doPost(e) {
       case 'addCandidate':                   return ok(addCandidate(body.main, body.recipe, body.ingredients, body.category, body.image_base64, body.image_mime_type))
       case 'updateCandidate':                return ok(updateCandidate(body.fav_id, body.main, body.recipe, body.ingredients, body.category, body.image_base64, body.image_mime_type, body.remove_image))
       case 'removeCandidate':                return ok(removeCandidate(body.fav_id))
+      case 'generatePlan':                   return ok(generatePlan(body))
+      case 'setDishInclude':                 return ok(setDishInclude(body.dish_id, body.include))
+      case 'saveDishToMyBook':               return ok(saveDishToMyBook(body.dish_id))
+      case 'addStore':                       return ok(addStore(body.name, body.type, body.flyer_url, body.memo))
+      case 'updateStore':                    return ok(updateStore(body.store_id, body.name, body.type, body.flyer_url, body.memo))
+      case 'removeStore':                    return ok(removeStore(body.store_id))
+      case 'updateSettings':                 return ok(updateSettings(body.values))
       default:                 return err('Unknown action: ' + body.action)
     }
   } catch (ex) {
@@ -789,21 +804,58 @@ function uploadImageToDrive_(base64, mimeType) {
   }
 }
 
+// Web検索を使うと text ブロックが複数（検索前の前置き・最終回答）返るため、最後の text ブロックを使う。
+// 検索なしの呼び出しは text ブロックが1つなので、従来どおりの結果になる。
 function extractTextFromClaudeResponse_(result) {
-  const block = result && result.content && result.content[0]
-  const text = block && block.text
+  const blocks = (result && result.content) || []
+  const textBlocks = blocks.filter(b => b && b.type === 'text' && b.text)
+  const text = textBlocks.length > 0 ? textBlocks[textBlocks.length - 1].text : ''
   if (!text) {
     throw new Error('AIからの応答を解析できませんでした。画像やテキストに含まれる絵文字・特殊文字が原因の場合があります。内容を確認のうえ、もう一度お試しください。')
   }
   return text
 }
 
-function extractDishFromImage(images) {
-  if (!images || images.length === 0) return { error: 'images is required' }
+// ─────────────────────────────────────────
+//  Claude API 呼び出し（共通）
+//  APIキーは ScriptProperties の CLAUDE_API_KEY から読む（コードには書かない）
+// ─────────────────────────────────────────
+
+const CLAUDE_MODEL = 'claude-sonnet-5'
+const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages'
+
+// payload に model が無ければ CLAUDE_MODEL を使う。エラー時は例外を投げる。
+function callClaude_(payload) {
   const apiKey = PropertiesService.getScriptProperties().getProperty('CLAUDE_API_KEY')
   if (!apiKey) {
     throw new Error('GASのスクリプトプロパティに CLAUDE_API_KEY を設定してください（プロジェクトの設定 → スクリプトプロパティ）')
   }
+  const response = UrlFetchApp.fetch(CLAUDE_API_URL, {
+    method: 'post',
+    headers: {
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+      'content-type': 'application/json',
+    },
+    payload: JSON.stringify(Object.assign({ model: CLAUDE_MODEL }, payload)),
+    muteHttpExceptions: true,
+  })
+  const code = response.getResponseCode()
+  const body = response.getContentText()
+  let result
+  try {
+    result = JSON.parse(body)
+  } catch (ex) {
+    throw new Error('Claude API の応答を読み取れませんでした(' + code + ')')
+  }
+  if (code !== 200) {
+    throw new Error('Claude API エラー(' + code + '): ' + (result.error && result.error.message ? result.error.message : body))
+  }
+  return result
+}
+
+function extractDishFromImage(images) {
+  if (!images || images.length === 0) return { error: 'images is required' }
 
   const prompt = [
     images.length > 1
@@ -826,27 +878,10 @@ function extractDishFromImage(images) {
   }))
   content.push({ type: 'text', text: prompt })
 
-  const response = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
-    method: 'post',
-    headers: {
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'content-type': 'application/json',
-    },
-    payload: JSON.stringify({
-      model: 'claude-sonnet-5',
-      max_tokens: 2000,
-      messages: [{ role: 'user', content }],
-    }),
-    muteHttpExceptions: true,
+  const result = callClaude_({
+    max_tokens: 2000,
+    messages: [{ role: 'user', content }],
   })
-
-  const code = response.getResponseCode()
-  const body = response.getContentText()
-  const result = JSON.parse(body)
-  if (code !== 200) {
-    throw new Error('Claude API エラー(' + code + '): ' + (result.error && result.error.message ? result.error.message : body))
-  }
 
   const text = extractTextFromClaudeResponse_(result)
   const jsonText = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim()
@@ -866,10 +901,6 @@ function extractDishFromImage(images) {
 
 function extractDishFromText(text) {
   if (!text) return { error: 'text is required' }
-  const apiKey = PropertiesService.getScriptProperties().getProperty('CLAUDE_API_KEY')
-  if (!apiKey) {
-    throw new Error('GASのスクリプトプロパティに CLAUDE_API_KEY を設定してください（プロジェクトの設定 → スクリプトプロパティ）')
-  }
 
   const cleanText = stripEmojiAndSpecialChars_(text)
   if (!cleanText) return { error: 'text is required' }
@@ -890,27 +921,10 @@ function extractDishFromText(text) {
     cleanText,
   ].join('\n')
 
-  const response = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
-    method: 'post',
-    headers: {
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'content-type': 'application/json',
-    },
-    payload: JSON.stringify({
-      model: 'claude-sonnet-5',
-      max_tokens: 2000,
-      messages: [{ role: 'user', content: prompt }],
-    }),
-    muteHttpExceptions: true,
+  const result = callClaude_({
+    max_tokens: 2000,
+    messages: [{ role: 'user', content: prompt }],
   })
-
-  const code = response.getResponseCode()
-  const body = response.getContentText()
-  const result = JSON.parse(body)
-  if (code !== 200) {
-    throw new Error('Claude API エラー(' + code + '): ' + (result.error && result.error.message ? result.error.message : body))
-  }
 
   const responseText = extractTextFromClaudeResponse_(result)
   const jsonText = responseText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim()
