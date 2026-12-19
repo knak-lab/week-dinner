@@ -4,6 +4,24 @@ import { defaultStartMeal, formatMonthDayWeek, todayYmd } from '../utils/weekUti
 import { weatherLabel, formatTemps } from '../utils/weather'
 
 const STEPS = 3
+// 使いたい食材の候補から外すもの（調味料カテゴリに入らないが、買い物の対象ではないもの）
+const EXCLUDED_ITEM_NAMES = ['水', 'お湯', '湯', '氷']
+
+// 前回の買い物リストから、使いたい食材の候補を作る（調味料と水は除く）
+function candidateItems_(categories) {
+  const seen = new Set()
+  const out = []
+  ;(categories || []).forEach((c) => {
+    if (c.category === '調味料') return
+    c.items.forEach((item) => {
+      const name = String(item.ingredient_name || '').trim()
+      if (!name || EXCLUDED_ITEM_NAMES.includes(name) || seen.has(name)) return
+      seen.add(name)
+      out.push({ name, category: c.category })
+    })
+  })
+  return out
+}
 
 // 端末の位置情報。拒否・失敗・非対応のときは null を返す（呼び出し側で既定の場所にする）
 function getCurrentPosition_() {
@@ -20,11 +38,11 @@ function getCurrentPosition_() {
   })
 }
 
-export default function PlanWizard({ stores, stock, settings, onClose, onSubmit }) {
+export default function PlanWizard({ stores, prevShoppingCategories, prevShoppingLoading, settings, onClose, onSubmit }) {
   const [step, setStep] = useState(1)
   const [storeId, setStoreId] = useState('')
   const [dealsMemo, setDealsMemo] = useState('')
-  const [selectedStock, setSelectedStock] = useState(() => new Set())
+  const [selectedItems, setSelectedItems] = useState(() => new Set())
   const [extraItems, setExtraItems] = useState([])
   const [extraInput, setExtraInput] = useState('')
   const [startMeal, setStartMeal] = useState(defaultStartMeal)
@@ -62,10 +80,12 @@ export default function PlanWizard({ stores, stock, settings, onClose, onSubmit 
     })()
   }, [step, settings])
 
-  const toggleStock = (id) => {
-    setSelectedStock((prev) => {
+  const candidates = candidateItems_(prevShoppingCategories)
+
+  const toggleItem = (name) => {
+    setSelectedItems((prev) => {
       const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
+      next.has(name) ? next.delete(name) : next.add(name)
       return next
     })
   }
@@ -80,8 +100,8 @@ export default function PlanWizard({ stores, stock, settings, onClose, onSubmit 
 
   const submit = () => {
     const useItems = [
-      ...stock.filter((s) => selectedStock.has(s.id)).map((s) => (s.quantity ? `${s.name} ${s.quantity}` : s.name)),
-      ...extraItems,
+      ...candidates.filter((c) => selectedItems.has(c.name)).map((c) => c.name),
+      ...extraItems.filter((v) => !selectedItems.has(v)),
     ]
     onSubmit({
       startMeal,
@@ -140,16 +160,19 @@ export default function PlanWizard({ stores, stock, settings, onClose, onSubmit 
         {step === 2 && (
           <div className="wizard__step">
             <h4 className="wizard__question">使いたい食材は？</h4>
-            {stock.length === 0 ? (
-              <p className="wizard__hint">手持ちの食材は登録されていません。下から自由に追加できます。</p>
+            <p className="wizard__hint">前回の買い物リストから、残っているものを選んでください（調味料は除いています）。</p>
+            {prevShoppingLoading && candidates.length === 0 ? (
+              <p className="wizard__hint">前回の買い物リストを読み込み中…</p>
+            ) : candidates.length === 0 ? (
+              <p className="wizard__hint">前回の買い物リストがありません。下から自由に追加できます。</p>
             ) : (
               <ul className="wizard__stock">
-                {stock.map((s) => (
-                  <li key={s.id}>
+                {candidates.map((c) => (
+                  <li key={c.name}>
                     <label className="wizard__stock-item">
-                      <input type="checkbox" checked={selectedStock.has(s.id)} onChange={() => toggleStock(s.id)} />
-                      <span>{s.name}</span>
-                      {s.quantity && <span className="wizard__choice-sub">{s.quantity}</span>}
+                      <input type="checkbox" checked={selectedItems.has(c.name)} onChange={() => toggleItem(c.name)} />
+                      <span>{c.name}</span>
+                      <span className="wizard__choice-sub">{c.category}</span>
                     </label>
                   </li>
                 ))}

@@ -40,37 +40,52 @@ async function get(action, params = {}) {
   return json
 }
 
-async function post(body) {
+// 通信が途中で切れた（サーバー側の処理は走っているかもしれない）ことを示すエラー
+function networkError_(message) {
+  const e = new Error(message)
+  e.network = true
+  return e
+}
+
+async function post(body, { retry = true } = {}) {
   if (!GAS_URL) throw new Error('GAS_URLが設定されていません')
-  const json = await withIdToken((idToken) => postOnce_({ ...body, id_token: idToken }))
+  const json = await withIdToken((idToken) => postOnce_({ ...body, id_token: idToken }, retry))
   if (!json.ok) throw new Error(json.error || 'API error')
   return json
 }
 
-async function postOnce_(bodyWithToken) {
+async function postOnce_(bodyWithToken, retry) {
   const payload = JSON.stringify(bodyWithToken)
   // POSTは副作用があるため、レスポンスが得られなかった（fetch自体が失敗した）場合のみ再試行し、
   // レスポンスは届いたがJSONとして読めない場合（＝サーバー側の処理は走った可能性がある）は再試行しない。
+  // 献立の生成のように時間がかかり、2回走ると困る処理は retry=false で呼ぶ（途中で切れても送り直さない）
+  const send = () => fetch(GAS_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: payload,
+  })
   let res
   try {
-    res = await fetch(GAS_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: payload,
-    })
+    res = await send()
   } catch (e) {
+    if (!retry) throw networkError_('通信が途中で切れました（' + e.message + '）')
     await sleep(RETRY_DELAYS_MS[0])
-    res = await fetch(GAS_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: payload,
-    })
+    try {
+      res = await send()
+    } catch (e2) {
+      throw networkError_('通信できませんでした。電波状況をご確認ください。（' + e2.message + '）')
+    }
   }
-  const text = await res.text()
+  let text
+  try {
+    text = await res.text()
+  } catch (e) {
+    throw networkError_('サーバーからの応答を受け取れませんでした。（' + e.message + '）')
+  }
   try {
     return JSON.parse(text)
   } catch (e) {
-    throw new Error('サーバーからの応答を読み取れませんでした。通信状況をご確認のうえ、内容が反映されているかもご確認ください。')
+    throw networkError_('サーバーからの応答を読み取れませんでした。通信状況をご確認のうえ、内容が反映されているかもご確認ください。')
   }
 }
 
@@ -122,8 +137,11 @@ export const gasApi = {
   getCurrentPlan:      () => get('getCurrentPlan'),
   getPlanShoppingList: (planId) => get('getPlanShoppingList', { plan_id: planId }),
   getWeather:          (lat, lon, startDate) => get('getWeather', { lat, lon, start_date: startDate }),
-  generatePlan: ({ startMeal, storeId, dealsMemo, useItems, lat, lon }) =>
-    post({ action: 'generatePlan', start_meal: startMeal, store_id: storeId, deals_memo: dealsMemo, use_items: useItems, lat, lon }),
+  generatePlan: ({ startMeal, storeId, dealsMemo, useItems, lat, lon, requestId }) =>
+    post(
+      { action: 'generatePlan', start_meal: startMeal, store_id: storeId, deals_memo: dealsMemo, use_items: useItems, lat, lon, request_id: requestId },
+      { retry: false },
+    ),
   setDishInclude:   (dishId, include) => post({ action: 'setDishInclude', dish_id: dishId, include }),
   saveDishToMyBook: (dishId) => post({ action: 'saveDishToMyBook', dish_id: dishId }),
   addStore:    ({ name, type, flyerUrl, memo }) => post({ action: 'addStore', name, type, flyer_url: flyerUrl, memo }),

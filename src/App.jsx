@@ -9,6 +9,15 @@ import CandidatesView from './components/CandidatesView'
 import LoadingOverlay from './components/LoadingOverlay'
 
 const REVEAL_DURATION_MS = 2500
+// 生成中に通信が切れたとき、サーバーで作り終わるのを待つ間隔と上限（GASの実行上限は6分）
+const GEN_POLL_INTERVAL_MS = 8000
+const GEN_POLL_TIMEOUT_MS = 7 * 60 * 1000
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function newRequestId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
 
 // 週単位の献立（WeekPlanView / getWeek / generateWeek）は画面から外した。GAS の関数とシートは残してある。
 
@@ -125,12 +134,45 @@ export default function App() {
 
   // ── 3日間プラン ──
 
+  // 使いたい食材の候補に前回（＝今の）プランの買い物リストを使うので、開くときに読み込んでおく
+  const handleOpenWizard = () => {
+    setWizardOpen(true)
+    if (planId && loadedShoppingPlanId !== planId) loadShoppingList(planId)
+  }
+
+  // 生成のリクエストが途中で切れても、サーバー側の処理は続いている。
+  // 生成の状態（gen_status）を見に行き、同じ request_id の完了・エラーを待つ。
+  const waitForGeneratedPlan = async (requestId) => {
+    const deadline = Date.now() + GEN_POLL_TIMEOUT_MS
+    while (Date.now() < deadline) {
+      await sleep(GEN_POLL_INTERVAL_MS)
+      let res
+      try {
+        res = await gasApi.getCurrentPlan()
+      } catch (e) {
+        continue // 電波が戻るまで待つ
+      }
+      const st = res.gen_status
+      if (!st || st.request_id !== requestId) continue
+      if (st.state === 'done') return res
+      if (st.state === 'error') throw new Error(st.message || '献立を作れませんでした')
+    }
+    throw new Error('献立の作成に時間がかかっています。しばらくしてからアプリを開き直してください。')
+  }
+
   const handleGeneratePlan = async (params) => {
     setWizardOpen(false)
     setGenerating(true)
     setError('')
+    const requestId = newRequestId()
     try {
-      const res = await gasApi.generatePlan(params)
+      let res
+      try {
+        res = await gasApi.generatePlan({ ...params, requestId })
+      } catch (e) {
+        if (!e.network) throw e
+        res = await waitForGeneratedPlan(requestId)
+      }
       updateData(() => pickCurrent(res))
       setShopping(EMPTY_SHOPPING)
       setCheckedShoppingItems(new Set())
@@ -376,7 +418,7 @@ export default function App() {
             favorites={data.favorites}
             preferences={data.preferences}
             loading={blockingLoad || generating}
-            onOpenWizard={() => setWizardOpen(true)}
+            onOpenWizard={handleOpenWizard}
             onToggleInclude={handleToggleInclude}
             onSaveToMyBook={handleSaveToMyBook}
             onSetPreference={handleSetPreference}
@@ -426,7 +468,8 @@ export default function App() {
       {wizardOpen && (
         <PlanWizard
           stores={data.stores}
-          stock={data.stock}
+          prevShoppingCategories={planId ? shopping.categories : []}
+          prevShoppingLoading={shoppingLoading}
           settings={data.settings}
           onClose={() => setWizardOpen(false)}
           onSubmit={handleGeneratePlan}

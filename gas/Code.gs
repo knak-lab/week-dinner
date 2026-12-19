@@ -118,12 +118,58 @@ function doGet(e) {
   }
 }
 
+// ─────────────────────────────────────────
+//  書き込みの直列化
+//  画面から保存が同時に届くと、シートの作成（insertSheet）や行の読み書きが競合するため、
+//  doPost の書き込み系アクションはスクリプトロックで1件ずつ処理する。
+// ─────────────────────────────────────────
+
+const LOCK_WAIT_MS = 30000
+// ロックを取らずに走らせるアクション：
+//   extract系 … シートに書き込まない（Claude で読み取るだけ）
+//   generatePlan … Claude の呼び出しに数十秒以上かかり、その間ほかの保存を止めないよう、シートへの保存部分だけで自分でロックを取る
+const NO_LOCK_POST_ACTIONS = ['extractDishFromImage', 'extractDishFromText', 'generatePlan']
+
+function acquireScriptLock_() {
+  const lock = LockService.getScriptLock()
+  try {
+    lock.waitLock(LOCK_WAIT_MS)
+  } catch (ex) {
+    throw new Error('ほかの保存処理が混み合っています。少し待ってからもう一度お試しください。')
+  }
+  return lock
+}
+
+function withScriptLock_(fn) {
+  const lock = acquireScriptLock_()
+  try {
+    return fn()
+  } finally {
+    lock.releaseLock()
+  }
+}
+
 function doPost(e) {
+  let lock = null
   try {
     const raw  = e.parameter.data || e.postData.contents
     const body = JSON.parse(raw)
     if (!isAuthorized(body.id_token)) return err('Unauthorized: ' + authFailReason_())
-    ensureMigrations_()
+    if (NO_LOCK_POST_ACTIONS.indexOf(body.action) === -1) {
+      lock = acquireScriptLock_()
+      ensureMigrations_()
+    } else {
+      withScriptLock_(ensureMigrations_)
+    }
+    return routePost_(body)
+  } catch (ex) {
+    return err(ex.message)
+  } finally {
+    if (lock) lock.releaseLock()
+  }
+}
+
+function routePost_(body) {
     switch (body.action) {
       case 'generateWeek':     return ok(generateWeek(body.week_id))
       case 'setPreference':    return ok(setPreference(body.dish_name, body.preference, body.week_id, body.day_label, body.dish_id, body.kind, body.recipe, body.ingredients))
@@ -154,9 +200,6 @@ function doPost(e) {
       case 'updateSettings':                 return ok(updateSettings(body.values))
       default:                 return err('Unknown action: ' + body.action)
     }
-  } catch (ex) {
-    return err(ex.message)
-  }
 }
 
 // ─────────────────────────────────────────
@@ -194,14 +237,24 @@ function openOrCreateSheet_(name, hdr) {
   if (sheet && _hdrChecked[name]) return sheet
   _hdrChecked[name] = true
   if (!sheet) {
-    sheet = ss.insertSheet(name)
-    sheet.appendRow(hdr)
-    sheet.setFrozenRows(1)
-    const r = sheet.getRange(1, 1, 1, hdr.length)
-    r.setBackground('#E8F0FE')
-    r.setFontColor('#003087')
-    r.setFontWeight('bold')
-    return sheet
+    let created = null
+    try {
+      created = ss.insertSheet(name)
+    } catch (ex) {
+      // 同時に届いた別のリクエストが先に作っていた（「すでに存在しています」）。
+      // 作られたシートを取り直し、既存シートとして下のヘッダー確認に回す
+      sheet = ss.getSheetByName(name)
+      if (!sheet) throw ex
+    }
+    if (created) {
+      created.appendRow(hdr)
+      created.setFrozenRows(1)
+      const r = created.getRange(1, 1, 1, hdr.length)
+      r.setBackground('#E8F0FE')
+      r.setFontColor('#003087')
+      r.setFontWeight('bold')
+      return created
+    }
   }
   // 既存シートにヘッダーの追加列があれば末尾に補う（後から増えた列に対応。既存列の削除・リネームはしない）
   const lastCol = sheet.getLastColumn()

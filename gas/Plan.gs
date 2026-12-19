@@ -476,6 +476,7 @@ function getCurrentPlan() {
     stock:       readSheetObjs_(STOCK_SHEET).map(r => Object.assign({}, r, { category: categorizeIngredient_(r.name) })),
     settings:    getSettings_(),
     stores:      getStores(),
+    gen_status:  getPlanGenStatus_(),
   })
 }
 
@@ -628,8 +629,38 @@ function normalizeAiIngredients_(list) {
     .filter(i => i.name)
 }
 
-// params: { start_meal, store_id, deals_memo, use_items[], lat, lon, start_date(任意・テスト用) }
+// ─────────────────────────────────────────
+//  生成の状態（作成中／完了／エラー）
+//  生成には時間がかかり、スマホでは途中で通信が切れることがある（サーバー側の処理は続く）。
+//  画面はこの状態を getCurrentPlan で見に来て、完了やエラーを知る。
+// ─────────────────────────────────────────
+
+const PLAN_GEN_STATUS_KEY = 'plan_gen_status'
+const PLAN_GEN_STATUS_TTL_SEC = 3600
+
+function setPlanGenStatus_(status) {
+  CacheService.getScriptCache().put(PLAN_GEN_STATUS_KEY, JSON.stringify(status), PLAN_GEN_STATUS_TTL_SEC)
+}
+
+function getPlanGenStatus_() {
+  return parseJsonSafe_(CacheService.getScriptCache().get(PLAN_GEN_STATUS_KEY), null)
+}
+
+// params: { start_meal, store_id, deals_memo, use_items[], lat, lon, start_date(任意・テスト用), request_id }
 function generatePlan(params) {
+  const requestId = String((params && params.request_id) || '')
+  setPlanGenStatus_({ state: 'running', request_id: requestId, at: Date.now() })
+  try {
+    const result = generatePlanInner_(params)
+    setPlanGenStatus_({ state: 'done', request_id: requestId, plan_id: result.plan ? result.plan.plan_id : '', at: Date.now() })
+    return result
+  } catch (ex) {
+    setPlanGenStatus_({ state: 'error', request_id: requestId, message: ex.message, at: Date.now() })
+    throw ex
+  }
+}
+
+function generatePlanInner_(params) {
   const p = params || {}
   const startYmd = isValidYmd_(p.start_date) ? p.start_date : todayYmd_()
   const startMeal = p.start_meal === 'dinner' ? 'dinner' : 'lunch'
@@ -732,6 +763,14 @@ function generatePlan(params) {
 
   if (!dishRows.length) throw new Error('AIから献立を受け取れませんでした。もう一度お試しください。')
 
+  // シートへの保存だけをロックする（Claude の呼び出し中はほかの保存を止めない）
+  withScriptLock_(() => savePlanRows_(planId, startYmd, startMeal, store, dealsMemo, useItems, weather, createdAt, mealRows, dishRows, ingRows))
+
+  // 5. 返す
+  return getCurrentPlan()
+}
+
+function savePlanRows_(planId, startYmd, startMeal, store, dealsMemo, useItems, weather, createdAt, mealRows, dishRows, ingRows) {
   // weather_json には天気の数値だけを残す（位置情報は保存しない）
   appendRow_(openOrCreateSheet_(PLAN_SHEET, PLAN_HDR), PLAN_HDR, {
     plan_id: planId, start_date: startYmd, start_meal: startMeal, store_id: store ? store.store_id : '',
@@ -741,9 +780,6 @@ function generatePlan(params) {
   appendRows_(openOrCreateSheet_(PLAN_MEAL_SHEET, PLAN_MEAL_HDR), PLAN_MEAL_HDR, mealRows)
   appendRows_(openOrCreateSheet_(PLAN_DISH_SHEET, PLAN_DISH_HDR), PLAN_DISH_HDR, dishRows)
   appendRows_(openOrCreateSheet_(PLAN_ING_SHEET, PLAN_ING_HDR), PLAN_ING_HDR, ingRows)
-
-  // 5. 返す
-  return getCurrentPlan()
 }
 
 // ─────────────────────────────────────────
